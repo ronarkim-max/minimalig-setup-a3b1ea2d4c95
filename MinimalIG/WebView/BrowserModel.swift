@@ -3,14 +3,12 @@ import Combine
 import WebKit
 import UIKit
 
-enum BrowserDestination: String { case home, messages, profile, following, search, explore, notifications, create }
 struct PresentedURL: Identifiable { let id = UUID(); let url: URL }
 
 @MainActor
 final class BrowserModel: ObservableObject {
     let webView: WKWebView
     @Published var notice: String?
-    @Published var needsProfileUsername = false
     @Published var isLoading = false
     @Published var canGoBack = false
     @Published var externalPage: PresentedURL?
@@ -60,38 +58,6 @@ final class BrowserModel: ObservableObject {
             let encoded = try ScriptInjector.json(options)
             webView.evaluateJavaScript("window.MinimalIG?.updateSettings(\(encoded))", completionHandler: nil)
         } catch { notice = "설정을 적용하지 못했습니다. 앱을 다시 실행해 주세요." }
-    }
-
-    func navigate(_ destination: BrowserDestination) {
-        notice = nil
-        let command = "window.MinimalIG?.navigate('\(destination.rawValue)') ?? false"
-        webView.evaluateJavaScript(command) { [weak self] value, _ in
-            guard let self, (value as? Bool) != true else { return }
-            switch destination {
-            case .home: self.webView.load(URLRequest(url: NavigationPolicy.home))
-            case .messages:
-                self.webView.load(URLRequest(url: URL(string: "https://www.instagram.com/direct/inbox/")!))
-            case .profile:
-                self.needsProfileUsername = true
-            case .following:
-                self.notice = "공식 팔로잉 링크를 찾지 못했습니다. Instagram 상단 메뉴에서 Following/팔로잉을 선택해 주세요. 이 계정의 웹 UI에서 지원하지 않을 수 있습니다."
-            case .search, .explore:
-                self.webView.load(URLRequest(url: URL(string: "https://www.instagram.com/explore/")!))
-            case .notifications, .create:
-                self.notice = "현재 Instagram 웹 화면에서 해당 메뉴를 찾지 못했습니다."
-            }
-        }
-    }
-
-    func openProfile(username: String) {
-        let name = username.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "@", with: "")
-        guard name.range(of: "^[A-Za-z0-9._]{1,30}$", options: .regularExpression) != nil,
-              !["accounts", "explore", "reels", "direct", "stories", "about", "p", "reel"].contains(name.lowercased()),
-              let url = URL(string: "https://www.instagram.com/\(name)/") else {
-            notice = "Instagram 사용자 이름을 확인해 주세요. 이름에는 영문, 숫자, 마침표, 밑줄만 사용할 수 있습니다."
-            return
-        }
-        webView.load(URLRequest(url: url))
     }
 
     func openInSafari() {

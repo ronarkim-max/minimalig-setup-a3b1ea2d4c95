@@ -2,13 +2,3 @@
 [data-minimalig-hidden="true"] {
     display: none !important;
 }
-html[data-minimalig-pending="true"] main,
-html[data-minimalig-pending="true"] [role="main"] { visibility: hidden !important; }
-#minimalig-feed-notice {
-    padding: 16px; font: 14px/1.5 -apple-system, sans-serif;
-    color: inherit; background: transparent;
-}
-#minimalig-feed-notice button {
-    padding: 10px 14px; border-radius: 10px; border: 1px solid #888;
-    color: inherit; background: transparent; font: inherit;
-}

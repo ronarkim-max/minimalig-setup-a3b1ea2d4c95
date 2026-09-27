@@ -34,5 +34,14 @@ final class AppSettings: ObservableObject {
            let saved = try? JSONDecoder().decode(CleanerOptions.self, from: data) {
             options = saved
         } else { options = CleanerOptions() }
+        // The 1.2 interface has no Focus switch. Restore the feed once on upgrade.
+        let migrationKey = "MinimalIG.nativeNavigation.v1"
+        if !UserDefaults.standard.bool(forKey: migrationKey) {
+            options.hideHomeFeed = false
+            if let data = try? JSONEncoder().encode(options) {
+                UserDefaults.standard.set(data, forKey: Self.key)
+            }
+            UserDefaults.standard.set(true, forKey: migrationKey)
+        }
     }
 }
