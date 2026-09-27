@@ -1,0 +1,51 @@
+name: Build MinimalIG for iPhone
+run-name: MinimalIG setup ${{ inputs.setup_job }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      setup_job:
+        description: Setup request identifier
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build device app without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild \
+            -project MinimalIG.xcodeproj \
+            -scheme MinimalIG \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Package unsigned IPA for local signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP='build/DerivedData/Build/Products/Release-iphoneos/MinimalIG.app'
+          test -f "$APP/MinimalIG"
+          mkdir -p build/package/Payload
+          ditto "$APP" build/package/Payload/MinimalIG.app
+          cd build/package
+          /usr/bin/zip -qry ../MinimalIG-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MinimalIG-unsigned-IPA
+          path: build/MinimalIG-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
