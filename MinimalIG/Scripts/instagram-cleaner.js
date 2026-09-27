@@ -17,6 +17,8 @@
     const userPlayback = new WeakMap();
     let storiesRoots = [], timer = null, observer = null, lastRoute = '', lastStatus = '';
     const marker = 'data-minimalig-hidden';
+    let followingAttempted = false;
+    const usableControl = node => visible(node) || !!node.closest('[data-minimalig-hidden="true"]');
     const normalize = value => (value || '').replace(/\s+/g, ' ').trim().toLowerCase();
     const labels = {
         profile: ['profile', '프로필', '내 프로필'],
@@ -54,7 +56,7 @@
             const url = new URL(value, location.href);
             if (url.origin !== location.origin || !settings.minimalMode) return false;
             const path = url.pathname.toLowerCase();
-            if (matches(path, '/explore/search') || matches(path, '/search')) return false;
+            if (path === '/explore' || path === '/explore/' || matches(path, '/explore/search') || matches(path, '/search')) return false;
             return (settings.blockReelsRoutes && matches(path, '/reels')) ||
                 (settings.blockExploreRoutes && matches(path, '/explore'));
         } catch { return false; }
@@ -102,9 +104,9 @@
         hidden.clear();
     }
     function navigationControls() {
-        const candidates = Array.from(document.querySelectorAll('a[href], button, [role="button"]'));
+        const candidates = Array.from(document.querySelectorAll('a[href], button, [role="button"], [role="link"]'));
         const navigationAnchors = candidates.filter(node => node.tagName === 'A' &&
-            [ '/', '/direct/inbox/', '/direct/' ].includes(pathOf(node)));
+            [ '/', '/direct/inbox/', '/direct/', '/explore/', '/reels/' ].includes(pathOf(node)));
         return candidates.filter(node => {
             if (node.closest('article, [role="dialog"], [role="listbox"]')) return false;
             if (node.closest('nav, [role="navigation"], header, footer')) return true;
@@ -114,7 +116,9 @@
             for (let depth = 0; container && depth < 3; depth++, container = container.parentElement) {
                 if (container.matches('main, body, [role="main"]') || container.querySelector('article')) break;
                 const links = navigationAnchors.filter(link => container.contains(link));
-                if (links.some(link => pathOf(link) === '/') && links.some(link => matches(pathOf(link), '/direct'))) return true;
+                if (links.some(link => pathOf(link) === '/') &&
+                    (links.some(link => matches(pathOf(link), '/direct')) ||
+                    links.filter(link => matches(pathOf(link), '/explore') || matches(pathOf(link), '/reels')).length >= 2)) return true;
             }
             return false;
         });
@@ -131,6 +135,82 @@
             if ((!settings.showSearch && hasLabel(node, labels.search)) ||
                 (!settings.showNotifications && hasLabel(node, labels.notifications)) ||
                 (!settings.showCreate && hasLabel(node, labels.create)) || hasLabel(node, labels.threads)) hide(node);
+        }
+    }
+    function globalBars(controls) {
+        const bars = new Set();
+        for (const control of controls) {
+            let parent = control.parentElement;
+            for (let depth = 0; parent && depth < 5; depth++, parent = parent.parentElement) {
+                if (parent.matches('main, [role="main"], body, html') || parent.querySelector('article, [role="feed"]')) break;
+                const links = controls.filter(node => parent.contains(node));
+                const home = links.some(node => pathOf(node) === '/');
+                const other = links.filter(node => matches(pathOf(node), '/direct') || matches(pathOf(node), '/reels') ||
+                    matches(pathOf(node), '/explore') || hasLabel(node, labels.profile));
+                if (home && other.length >= 2 && !touchesStories(parent)) { bars.add(parent); break; }
+            }
+        }
+        return bars;
+    }
+    function followingControl() {
+        return Array.from(document.querySelectorAll('a[href], [role="menuitem"], [role="tab"], button')).find(node =>
+            usableControl(node) && hasLabel(node, labels.following) &&
+            !node.closest('article, [role="dialog"]') &&
+            !!node.closest('nav, header, [role="navigation"], [role="menu"], [role="tablist"]'));
+    }
+    function followingConfirmed() {
+        // A query string is not evidence: Instagram can silently ignore it.
+        return Array.from(document.querySelectorAll('header h1, main h1, [role="main"] h1, header h2, [aria-current], [aria-selected="true"]'))
+            .some(node => usableControl(node) && !node.closest('article, [role="dialog"]') && hasLabel(node, labels.following) &&
+                (!node.hasAttribute('aria-current') || ['page', 'true'].includes(node.getAttribute('aria-current'))));
+    }
+    function followingMenuOpener() {
+        return Array.from(document.querySelectorAll('header [aria-haspopup="menu"], header [aria-haspopup="true"], [role="banner"] [aria-haspopup]'))
+            .find(node => usableControl(node) && hasLabel(node, ['instagram']) && !node.closest('article'));
+    }
+    function enforceFollowing() {
+        const confirmed = followingConfirmed();
+        let notice = document.getElementById('minimalig-feed-notice');
+        if (confirmed) {
+            followingAttempted = false;
+            notice?.remove();
+            try { sessionStorage.removeItem('minimalig-following-attempt'); } catch {}
+            return;
+        }
+        const mains = document.querySelectorAll('main, [role="main"]');
+        for (const main of mains) {
+            // Keep only verified Stories and navigation/search/login surfaces while
+            // the official Following view is unavailable. Unknown feed cards stay hidden.
+            const protectedRoots = [...storiesRoots, ...Array.from(main.querySelectorAll(':scope > header, [role="dialog"], [role="search"], [role="menu"], form, #minimalig-feed-notice'))
+                .filter(node => !node.closest('article, [role="feed"]'))];
+            function gate(parent) {
+                for (const child of parent.children) {
+                    if (protectedRoots.some(root => root === child || root.contains(child))) continue;
+                    if (protectedRoots.some(root => child.contains(root))) gate(child);
+                    else if (!['SCRIPT', 'STYLE'].includes(child.tagName)) {
+                        child.setAttribute(marker, 'true'); hidden.add(child);
+                    }
+                }
+            }
+            gate(main);
+        }
+        if (!notice && mains.length && !document.querySelector('input[type="password"]')) {
+            notice = document.createElement('div'); notice.id = 'minimalig-feed-notice';
+            notice.setAttribute('role', 'status');
+            const message = document.createElement('p');
+            message.textContent = '팔로잉 피드를 확인하는 중입니다. 확인되지 않으면 추천이 섞인 홈 게시물은 표시하지 않습니다.';
+            const retry = document.createElement('button'); retry.textContent = '공식 팔로잉 화면 열기';
+            retry.addEventListener('click', () => {
+                if (!navigate('following')) message.textContent = '이 웹 화면에서 팔로잉 메뉴를 찾지 못했습니다. Instagram 상단 메뉴에서 팔로잉을 선택해 주세요. 확인 전에는 게시물을 숨깁니다.';
+            });
+            notice.append(message, retry); mains[0].prepend(notice);
+        }
+        const control = followingControl() || followingMenuOpener();
+        if (control && !followingAttempted) {
+            followingAttempted = true;
+            let tried = false;
+            try { tried = sessionStorage.getItem('minimalig-following-attempt') === '1'; sessionStorage.setItem('minimalig-following-attempt', '1'); } catch { tried = true; }
+            if (!tried) setTimeout(() => { if (detectRoute() === 'home' && settings.minimalMode && !followingConfirmed()) navigate('following'); }, 0);
         }
     }
     function ownHeading(container, names) {
@@ -161,7 +241,7 @@
         if (settings.hideHomeFeed) document.querySelectorAll('main article, [role="main"] article').forEach(hide);
     }
     function searchScopes(route) {
-        if (route === 'search') return Array.from(document.querySelectorAll('main, [role="main"]'));
+        if (route === 'search' || route === 'explore') return Array.from(document.querySelectorAll('main, [role="main"]'));
         return Array.from(document.querySelectorAll('[role="dialog"], [role="search"], section')).filter(scope => {
             const input = scope.querySelector('input[type="search"], input[placeholder], input[aria-label]');
             return input && visible(input) && (input.type === 'search' || labels.search.includes(normalize(input.placeholder)) ||
@@ -213,48 +293,68 @@
             const route = detectRoute();
             if (route !== lastRoute) { log('Route changed: ' + route); lastRoute = route; }
             protectStoriesTray();
+            document.getElementById('minimalig-feed-notice')?.remove();
             if (!settings.minimalMode) return;
             if (isBlockedURL(location.href)) { location.replace('/'); return; }
             // No changes within Story viewer/auth/settings. DM gets nav-only cleanup.
             if (route === 'stories' || route === 'settings') return;
             const controls = navigationControls();
+            if (route === 'home') enforceFollowing();
             hideReelsNavigation(controls); hideExploreNavigation(controls); hideOtherNavigation(controls);
+            globalBars(controls).forEach(hide);
             if (route !== 'messages') hideSearchMediaRecommendations(route);
-            if (route === 'home' && storiesRoots.length) {
+            if (route === 'home') {
                 hideSuggestedPosts(); hideSuggestedAccounts(); hideHomeFeed(); disableAutoplay();
             }
             const status = `${route}; stories=${storiesRoots.length > 0}; hidden=${hidden.size}`;
             if (status !== lastStatus) { log(status); lastStatus = status; }
         } catch {
             // Restore our changes on any selector/runtime failure.
-            restoreHidden(); restoreAutoplay(); log('Cleaner failed safely; original UI retained');
-        } finally { observeInstagramDOM(); }
+            restoreAutoplay(); log('Cleaner error; existing feed protection retained');
+        } finally { document.documentElement?.removeAttribute('data-minimalig-pending'); observeInstagramDOM(); }
     }
     function schedule() {
         if (timer !== null) return;
-        timer = setTimeout(() => { timer = null; sanitizeInstagramUI(); }, 180);
+        timer = true;
+        queueMicrotask(() => { timer = null; sanitizeInstagramUI(); });
     }
     function observeInstagramDOM() {
         if (!document.documentElement) return;
         if (!observer) observer = new MutationObserver(schedule);
         observer.observe(document.documentElement, {
             childList: true, subtree: true, characterData: true, attributes: true,
-            attributeFilter: ['href', 'aria-label', 'role', 'alt', 'placeholder', 'autoplay']
+            attributeFilter: ['href', 'aria-label', 'aria-current', 'aria-selected', 'role', 'alt', 'placeholder', 'autoplay']
         });
     }
     function navigate(destination) {
-        const controls = navigationControls().filter(visible);
+        const controls = navigationControls().filter(usableControl);
         let link;
         if (destination === 'home') link = controls.find(node => node.tagName === 'A' && pathOf(node) === '/');
         if (destination === 'messages') link = controls.find(node => matches(pathOf(node), '/direct'));
-        if (destination === 'search') link = controls.find(node => hasLabel(node, labels.search));
-        if (destination === 'profile') link = controls.find(node => node.tagName === 'A' && hasLabel(node, labels.profile) &&
-            /^\/[a-z0-9._]+\/$/i.test(pathOf(node)) && !/^\/(accounts|explore|reels|direct)\/$/.test(pathOf(node)));
+        if (destination === 'search' || destination === 'explore') link = controls.find(node => hasLabel(node, labels.search));
+        if (destination === 'explore' && !link) link = controls.find(node => pathOf(node) === '/explore/');
+        if (destination === 'notifications' || destination === 'create') link = controls.find(node => hasLabel(node, labels[destination]));
+        const bars = globalBars(controls);
+        if (destination === 'profile') link = controls.find(node => node.tagName === 'A' &&
+            (hasLabel(node, labels.profile) || (!!node.querySelector('img') && Array.from(bars).some(bar => bar.contains(node)))) &&
+            /^\/[a-z0-9._]+\/?$/i.test(pathOf(node)) && !/^\/(accounts|explore|reels|direct|stories|about)\/?$/.test(pathOf(node)));
+        if (destination === 'profile' && !link) link = controls.find(node => hasLabel(node, labels.profile));
         if (destination === 'following') {
-            link = Array.from(document.querySelectorAll('a[href], [role="menuitem"]')).find(node =>
-                visible(node) && hasLabel(node, labels.following) &&
-                (node.closest('nav, header, [role="navigation"], [role="menu"]') ||
-                    (node.tagName === 'A' && pathOf(node) === '/' && new URL(node.href).searchParams.get('variant') === 'following')));
+            link = followingControl();
+            if (!link) {
+                const opener = followingMenuOpener();
+                if (opener) {
+                    opener.click();
+                    let tries = 0;
+                    const retry = () => {
+                        if (detectRoute() !== 'home' || !settings.minimalMode) return;
+                        const item = followingControl();
+                        if (item) item.click(); else if (++tries < 10) setTimeout(retry, 150);
+                    };
+                    setTimeout(retry, 100);
+                    return true;
+                }
+            }
         }
         if (!link) return false;
         link.click(); return true;
@@ -294,6 +394,10 @@
         detectRoute, findStoriesTray, sanitizeInstagramUI, navigate, isBlockedURL,
         updateSettings(next) { settings = { ...defaults, ...next, keepStories: true }; sanitizeInstagramUI(); }
     });
+    if (settings.minimalMode && detectRoute() === 'home' && document.documentElement) {
+        document.documentElement.setAttribute('data-minimalig-pending', 'true');
+        installStyle();
+    }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sanitizeInstagramUI, { once: true });
     else sanitizeInstagramUI();
 })();

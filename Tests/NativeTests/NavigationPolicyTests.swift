@@ -4,10 +4,10 @@ import XCTest
 final class NavigationPolicyTests: XCTestCase {
     func testDiscoveryBlockedButSearchAndSharedPostsAllowed() {
         let options = CleanerOptions()
-        for path in ["/reels", "/reels/", "/reels/abc/", "/explore/"] {
+        for path in ["/reels", "/reels/", "/reels/abc/", "/explore/tags/example/"] {
             XCTAssertTrue(NavigationPolicy.blocks(URL(string: "https://www.instagram.com" + path)!, options: options))
         }
-        for path in ["/", "/explore/search/", "/search/", "/direct/inbox/", "/stories/friend/1/", "/reel/shared/", "/reelsomething/"] {
+        for path in ["/", "/explore/", "/explore/search/", "/search/", "/direct/inbox/", "/stories/friend/1/", "/reel/shared/", "/reelsomething/"] {
             XCTAssertFalse(NavigationPolicy.blocks(URL(string: "https://www.instagram.com" + path)!, options: options))
         }
     }

@@ -5,30 +5,10 @@ import UIKit
 struct ContentView: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var settings: AppSettings
-    @State private var showsSettings = false
+    @State private var profileUsername = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button { browser.webView.goBack() } label: {
-                    Image(systemName: "chevron.left")
-                }.accessibilityLabel("뒤로").disabled(!browser.canGoBack)
-                if !settings.options.minimalMode || settings.options.showSearch {
-                    Button { browser.navigate(.search) } label: { Image(systemName: "magnifyingglass") }
-                        .accessibilityLabel("계정 검색")
-                        .padding(.leading, 12)
-                }
-                Spacer()
-                Text("MinimalIG").font(.headline)
-                Spacer()
-                Menu {
-                    Button("팔로잉 피드 열기") { browser.navigate(.following) }
-                    Button("새로 고침") { browser.webView.reload() }
-                    Button("Safari에서 Instagram 열기") { browser.openInSafari() }
-                    Button("앱 설정", systemImage: "gearshape") { showsSettings = true }
-                } label: { Image(systemName: "gearshape") }
-                .accessibilityLabel("설정 및 도구")
-            }.padding(.horizontal, 18).frame(height: 44)
             if browser.isLoading { ProgressView().progressViewStyle(.linear) }
             if let notice = browser.notice {
                 HStack(alignment: .top) {
@@ -41,16 +21,25 @@ struct ContentView: View {
             InstagramWebView(browser: browser)
             Divider()
             HStack {
-                tab("Home", icon: "house", destination: .home)
-                tab("Messages", icon: "paperplane", destination: .messages)
-                tab("Profile", icon: "person.crop.circle", destination: .profile)
+                tab("홈", icon: "house", destination: .home)
+                tab("탐색", icon: "magnifyingglass", destination: .explore)
+                tab("DM", icon: "paperplane", destination: .messages)
+                tab("프로필", icon: "person.crop.circle", destination: .profile)
             }.padding(.top, 9).padding(.bottom, 5)
+
         }
         .background(Color(uiColor: .systemBackground))
-        .sheet(isPresented: $showsSettings) { SettingsView(settings: settings, browser: browser) }
         .sheet(item: $browser.externalPage) { page in SafariPage(url: page.url) }
         .sheet(item: $browser.downloadedFile, onDismiss: { browser.cleanFinishedDownloads() }) { file in
             SharePage(url: file.url)
+        }
+        .alert("내 프로필 열기", isPresented: $browser.needsProfileUsername) {
+            TextField("Instagram 사용자 이름", text: $profileUsername)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("열기") { browser.openProfile(username: profileUsername) }
+            Button("취소", role: .cancel) { }
+        } message: {
+            Text("Instagram이 내 프로필 메뉴를 제공하지 않았습니다. 사용자 이름을 입력하면 해당 프로필을 엽니다. 비밀번호는 필요하지 않습니다.")
         }
         .onChange(of: settings.options) { _, options in browser.apply(options) }
     }
